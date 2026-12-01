@@ -11,43 +11,48 @@ variable "app_name" {
 
 variable "robot_id" {
   description = "The id the robot will send to destiny repository to identify itself (env: ROBOT_ID)."
+  type        = string
 }
 
 variable "robot_secret" {
   description = "The secret the robot will use in HMAC auth with destiny repository (env: ROBOT_SECRET)."
+  type        = string
   sensitive   = true
 }
 
 variable "destiny_repository_url" {
   description = "DESTinY repository API endpoint the robot talks to (env: BASE_URL)."
+  type        = string
 }
 
 # --- Keycloak (SSO), used for reference lookups and enhancement requests ---
 
 variable "keycloak_id" {
   description = "Keycloak client id (env: KEYCLOAK_ID)."
+  type        = string
 }
 
 variable "keycloak_secret" {
   description = "Keycloak client secret (env: KEYCLOAK_SECRET)."
+  type        = string
   sensitive   = true
 }
 
 variable "keycloak_url" {
   description = "Keycloak authentication url (env: KEYCLOAK_URL)."
+  type        = string
   default     = "https://auth.evidence-repository.org/"
 }
 
 variable "keycloak_realm" {
   description = "Keycloak realm (env: KEYCLOAK_REALM)."
+  type        = string
   default     = "destiny"
 }
 
 # --- References database (metadata cache) ---
-
-variable "db_host" {
-  description = "Host of the references database (env: DB_HOST)."
-}
+# The database runs as a sidecar container in the container app (see main.tf),
+# so the robot always connects to localhost and only credentials/names are needed.
 
 variable "db_port" {
   description = "Port of the references database (env: DB_PORT)."
@@ -56,17 +61,20 @@ variable "db_port" {
 }
 
 variable "db_name" {
-  description = "References database name (env: DB_NAME)."
-  default     = "references"
+  description = "References database name (env: DB_NAME). Defaults to the same value as compose.yaml."
+  type        = string
+  default     = "meta_cache"
 }
 
 variable "db_user" {
   description = "References database user (env: DB_USER)."
+  type        = string
   default     = "pguser"
 }
 
 variable "db_password" {
   description = "References database password (env: DB_PASSWORD)."
+  type        = string
   sensitive   = true
 }
 
@@ -74,14 +82,29 @@ variable "db_password" {
 
 variable "container_registry_name" {
   description = "Name of the container registry where robot images are pushed."
+  type        = string
 }
 
 variable "container_registry_resource_group_name" {
   description = "Name of the container registry resource group."
+  type        = string
+}
+
+variable "image_repository" {
+  description = "Repository name inside the container registry that holds the robot image."
+  type        = string
+  default     = "abstract-transfer-robot"
+}
+
+variable "image_tag" {
+  description = "Tag of the robot image to deploy."
+  type        = string
+  default     = "latest"
 }
 
 variable "environment" {
   description = "Environment for the robot, should be either development or staging (env: ENV)."
+  type        = string
   default     = "staging"
 }
 
@@ -89,11 +112,13 @@ variable "environment" {
 
 variable "honeycomb_endpoint" {
   description = "The Honeycomb API endpoint."
+  type        = string
   default     = "https://api.honeycomb.io:443"
 }
 
 variable "honeycomb_api_key" {
   description = "The Honeycomb API key."
+  type        = string
   sensitive   = true
 }
 
@@ -101,13 +126,16 @@ variable "honeycomb_api_key" {
 
 variable "github_app_id" {
   description = "The ID of the GitHub app used to authenticate the github provider."
+  type        = string
 }
 
 variable "github_app_installation_id" {
   description = "The installation ID of the GitHub app used to authenticate the github provider."
+  type        = string
 }
 
 variable "github_app_pem" {
   description = "The PEM file of the GitHub app used to authenticate the github provider."
+  type        = string
   sensitive   = true
 }
