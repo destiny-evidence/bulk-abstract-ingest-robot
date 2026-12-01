@@ -44,10 +44,8 @@ variable "keycloak_realm" {
 }
 
 # --- References database (metadata cache) ---
-
-variable "db_host" {
-  description = "Host of the references database (env: DB_HOST)."
-}
+# The database runs as a sidecar container in the container app (see main.tf),
+# so the robot always connects to localhost and only credentials/names are needed.
 
 variable "db_port" {
   description = "Port of the references database (env: DB_PORT)."
@@ -56,8 +54,8 @@ variable "db_port" {
 }
 
 variable "db_name" {
-  description = "References database name (env: DB_NAME)."
-  default     = "references"
+  description = "References database name (env: DB_NAME). Defaults to the same value as compose.yaml."
+  default     = "meta_cache"
 }
 
 variable "db_user" {
@@ -80,6 +78,16 @@ variable "container_registry_resource_group_name" {
   description = "Name of the container registry resource group."
 }
 
+variable "image_repository" {
+  description = "Repository name inside the container registry that holds the robot image."
+  default     = "abstract-transfer-robot"
+}
+
+variable "image_tag" {
+  description = "Tag of the robot image to deploy."
+  default     = "latest"
+}
+
 variable "environment" {
   description = "Environment for the robot, should be either development or staging (env: ENV)."
   default     = "staging"
@@ -94,20 +102,5 @@ variable "honeycomb_endpoint" {
 
 variable "honeycomb_api_key" {
   description = "The Honeycomb API key."
-  sensitive   = true
-}
-
-# --- GitHub app auth (used by the github provider) ---
-
-variable "github_app_id" {
-  description = "The ID of the GitHub app used to authenticate the github provider."
-}
-
-variable "github_app_installation_id" {
-  description = "The installation ID of the GitHub app used to authenticate the github provider."
-}
-
-variable "github_app_pem" {
-  description = "The PEM file of the GitHub app used to authenticate the github provider."
   sensitive   = true
 }
