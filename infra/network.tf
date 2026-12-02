@@ -28,7 +28,9 @@ resource "azurerm_subnet" "db" {
 
   # Required by PostgreSQL flexible server for WAL upload to Azure Storage.
   # https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private
-  service_endpoints = ["Microsoft.Storage"]
+  service_endpoint {
+    service = "Microsoft.Storage"
+  }
 
   delegation {
     name = "fs"
