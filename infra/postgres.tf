@@ -70,3 +70,23 @@ resource "azuread_group_member" "app_to_db_crud" {
   group_object_id  = data.azuread_group.db_crud_group.object_id
   member_object_id = azurerm_user_assigned_identity.app.principal_id
 }
+
+# Server parameters for audit and troubleshooting (Trivy AZU-0019, AZU-0021, AZU-0024).
+# All three are dynamic, so changing them does not restart the server.
+resource "azurerm_postgresql_flexible_server_configuration" "log_connections" {
+  name      = "log_connections"
+  server_id = azurerm_postgresql_flexible_server.this.id
+  value     = "on"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "log_checkpoints" {
+  name      = "log_checkpoints"
+  server_id = azurerm_postgresql_flexible_server.this.id
+  value     = "on"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "connection_throttling" {
+  name      = "connection_throttle.enable"
+  server_id = azurerm_postgresql_flexible_server.this.id
+  value     = "on"
+}
