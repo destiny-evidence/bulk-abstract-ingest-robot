@@ -8,3 +8,4 @@
 !app
 !app/**
 !.config/.env.example
+!.config/logging.json
