@@ -1,117 +1,103 @@
-# Deploys the robot into Azure Container Apps as the native equivalent of compose.yaml.
-# Docker Compose itself cannot run inside Container Apps (no privileged/Docker-in-Docker support).
+# Azure Container Apps equivalent of compose.yaml:
 #
-#   compose.yaml                       -> this setup
-#   postgres (volume, healthcheck)     -> `postgres` sidecar in the same container app
-#                                         (EmptyDir volume + TCP readiness probe)
-#   match / enhance / queue            -> one container per mode in the same container app;
-#                                         containers in one app share a network namespace, so
-#                                         they reach postgres on localhost, exactly like compose
-#   sql-cron (crond sidecar)           -> two azurerm_container_app_job cron jobs
-#   locks-init + bind mount for locks  -> TRANSFER_LOCKS_PATH env var (the app mkdirs the
-#                                         directory itself; the container filesystem is writable)
-#   extra_hosts host.docker.internal   -> dropped; nothing in app/ uses it
-#   postgres init.sql                  -> dropped; the script is a no-op (tables are created by SQLModel)
-#
-# Deliberate differences from compose:
-#   * Postgres data is on an EmptyDir volume: it survives restarts of the app but NOT a
-#     re-deletion/rescheduling. This DB is a metadata cache, so the cost of a wipe is re-fetching
-#     references. If that stops being acceptable, move to Azure Database for PostgreSQL.
-#   * Containers run as the image's default user (root) — azurerm 4.28 has no run_as_user field.
-#   * Cron jobs run in separate pods, so they reach postgres via the app's environment-internal
-#     FQDN; that is why the app has an internal TCP ingress on 5432.
-#
-# Migration note: this file replaces the `app.terraform.io/destiny-evidence/container-app/azure`
-# module. The first plan will show the module-managed resources being destroyed and these
-# created in their place — review the plan, or `terraform import` before applying if you want
-# to keep the existing app.
+#   postgres                  -> azurerm_postgresql_flexible_server (postgres.tf)
+#   match / enhance / queue   -> one container app each (azurerm_container_app.robot)
+#   sql-cron                  -> one scheduled container app job per script (azurerm_container_app_job.sql)
+#   locks-init + bind mount   -> dropped; the queue runner creates TRANSFER_LOCKS_PATH itself,
+#                                and the queue app runs a single replica, so local locks suffice
+#   extra_hosts               -> dropped; only needed for a database on the Docker host
 
-# This is where the container app will pull images from
-data "azurerm_container_registry" "destiny_shared_infra" {
-  name                = var.container_registry_name
-  resource_group_name = var.container_registry_resource_group_name
-}
+data "azurerm_subscription" "current" {}
+
+data "azuread_client_config" "current" {}
 
 resource "azurerm_resource_group" "this" {
-  name     = "rg-${var.app_name}-${var.environment}"
-  location = "swedencentral"
+  name     = "rg-${local.name}"
+  location = var.region
+  tags     = merge({ "Budget Code" = var.budget_code }, local.minimum_resource_tags)
 }
 
-# User assigned identity: used both for authenticating the robot against the
-# destiny repository and for pulling the robot image from ACR.
-resource "azurerm_user_assigned_identity" "this" {
+data "azurerm_container_registry" "this" {
+  name                = var.shared_container_registry_name
+  resource_group_name = var.shared_resource_group_name
+}
+
+resource "azurerm_user_assigned_identity" "app" {
+  name                = local.name
   location            = azurerm_resource_group.this.location
-  name                = var.app_name
   resource_group_name = azurerm_resource_group.this.name
+  tags                = local.minimum_resource_tags
 }
 
-resource "azurerm_role_assignment" "acr_pull" {
-  scope                = data.azurerm_container_registry.destiny_shared_infra.id
+resource "azurerm_role_assignment" "app_acr_pull" {
+  principal_id         = azurerm_user_assigned_identity.app.principal_id
+  scope                = data.azurerm_container_registry.this.id
   role_definition_name = "AcrPull"
-  principal_id         = azurerm_user_assigned_identity.this.principal_id
+}
+
+resource "azurerm_log_analytics_workspace" "this" {
+  name                = local.name
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  tags                = local.minimum_resource_tags
 }
 
 resource "azurerm_container_app_environment" "this" {
-  name                = "cae-${var.app_name}-${var.environment}"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+  name                       = local.name
+  location                   = azurerm_resource_group.this.location
+  resource_group_name        = azurerm_resource_group.this.name
+  logs_destination           = "log-analytics"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+  tags                       = local.minimum_resource_tags
+
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
+# --- Robots (compose services match / enhance / queue) ---
+
 locals {
-  robot_image = "${data.azurerm_container_registry.destiny_shared_infra.login_server}/${var.image_repository}:${var.image_tag}"
-
-  # The compose service names resolve to localhost here because the robot and
-  # postgres containers share one network namespace.
-  robot_env = {
-    ENV = var.environment
-
-    # Environment variables are read by the robot's pydantic settings (app/util/config.py).
-    BASE_URL = var.destiny_repository_url
-    ROBOT_ID = var.robot_id
-
+  # Read by the pydantic settings in app/util/config.py.
+  shared_env = {
+    ENV            = var.environment
+    BASE_URL       = var.destiny_repository_url
+    ROBOT_ID       = var.robot_id
     KEYCLOAK_ID    = var.keycloak_id
     KEYCLOAK_URL   = var.keycloak_url
     KEYCLOAK_REALM = var.keycloak_realm
-
-    DB_HOST = "localhost"
-    DB_PORT = tostring(var.db_port)
-    DB_NAME = var.db_name
-    DB_USER = var.db_user
-
-    # Lets azure-identity pick the user assigned identity, like the module did before.
-    AZURE_CLIENT_ID = azurerm_user_assigned_identity.this.client_id
-
-    OTEL_SERVICE_NAME                                = "${var.app_name}-${var.environment}"
-    OTEL_TRACES_EXPORTER                             = "otlp"
-    OTEL_LOGS_EXPORTER                               = "otlp"
-    OTEL_EXPORTER_OTLP_PROTOCOL                      = "http/protobuf"
-    OTEL_EXPORTER_OTLP_ENDPOINT                      = var.honeycomb_endpoint
-    OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED = "true"
+    DB_HOST        = azurerm_postgresql_flexible_server.this.fqdn
+    DB_PORT        = "5432"
+    DB_NAME        = azurerm_postgresql_flexible_server_database.this.name
+    DB_USER        = var.db_user
   }
 
-  # compose runs one container per mode; same here. `queue` additionally stores its
-  # file locks on the (writable, ephemeral) container filesystem.
-  robot_modes = {
-    match   = {}
-    enhance = {}
-    queue   = { TRANSFER_LOCKS_PATH = "/app/.data/locks" }
+  robot_env = {
+    queue = { TRANSFER_LOCKS_PATH = "/app/.data/locks" }
   }
 }
 
-resource "azurerm_container_app" "this" {
-  name                         = "${var.app_name}-${var.environment}"
-  container_app_environment_id = azurerm_container_app_environment.this.id
+resource "azurerm_container_app" "robot" {
+  for_each = var.robots
+
+  name                         = local.robot_app_names[each.key]
   resource_group_name          = azurerm_resource_group.this.name
+  container_app_environment_id = azurerm_container_app_environment.this.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
+  tags                         = local.minimum_resource_tags
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.this.id]
+    identity_ids = [azurerm_user_assigned_identity.app.id]
   }
 
   registry {
-    server   = data.azurerm_container_registry.destiny_shared_infra.login_server
-    identity = azurerm_user_assigned_identity.this.id
+    server   = data.azurerm_container_registry.this.login_server
+    identity = azurerm_user_assigned_identity.app.id
   }
 
   secret {
@@ -126,175 +112,131 @@ resource "azurerm_container_app" "this" {
 
   secret {
     name  = "db-password"
-    value = var.db_password
-  }
-
-  secret {
-    name  = "honeycomb-api-header"
-    value = "x-honeycomb-team=${var.honeycomb_api_key}"
-  }
-
-  secret {
-    name  = "honeycomb-metrics-api-header"
-    value = "x-honeycomb-team=${var.honeycomb_api_key},x-honeycomb-dataset=metrics-robots"
+    value = random_password.db.result
   }
 
   template {
-    # One replica keeps the postgres sidecar single-instance and keeps the
-    # queue's file locks meaningful — same topology as compose.
-    min_replicas = 1
-    max_replicas = 1
+    min_replicas = each.value.replicas
+    max_replicas = each.value.replicas
 
-    volume {
-      name         = "pgdata"
-      storage_type = "EmptyDir"
-    }
-
-    # Defined first: Container Apps start containers in definition order and
-    # wait for each to report ready, so postgres (readiness = TCP 5432, the
-    # provider has no exec probes) is up before the robot containers connect.
-    # Mirrors the `depends_on: service_healthy` gating in compose.yaml.
     container {
-      name   = "postgres"
-      image  = "postgres:18-alpine"
-      cpu    = 1.0
-      memory = "2.0Gi"
+      name = each.key
 
-      env {
-        name  = "POSTGRES_DB"
-        value = var.db_name
+      # Placeholder only. The deploy workflow owns the image from then on, and
+      # the lifecycle block below stops Terraform reverting it.
+      image  = "mcr.microsoft.com/k8se/quickstart:latest"
+      memory = each.value.memory
+      # Container Apps requires cpu, and couples it to memory (0.5 vCPU per 1Gi).
+      cpu = tonumber(trimsuffix(each.value.memory, "Gi")) / 2
+      # The image puts /app/.venv/bin on PATH, so `uv run` (as in compose) is not needed.
+      command = ["python", "run_robot.py", each.key]
+
+      dynamic "env" {
+        for_each = merge(
+          local.shared_env,
+          lookup(local.robot_env, each.key, {}),
+          var.extra_env,
+          each.value.extra_env,
+        )
+        content {
+          name  = env.key
+          value = tostring(env.value)
+        }
       }
 
       env {
-        name  = "POSTGRES_USER"
-        value = var.db_user
+        name        = "ROBOT_SECRET"
+        secret_name = "robot-secret"
       }
 
       env {
-        name        = "POSTGRES_PASSWORD"
+        name        = "KEYCLOAK_SECRET"
+        secret_name = "keycloak-secret"
+      }
+
+      env {
+        name        = "DB_PASSWORD"
         secret_name = "db-password"
       }
-
-      env {
-        name  = "PGOPTIONS"
-        value = "-c client_min_messages=warning"
-      }
-
-      volume_mounts {
-        name = "pgdata"
-        path = "/var/lib/postgresql"
-      }
-
-      readiness_probe {
-        transport               = "TCP"
-        port                    = 5432
-        interval_seconds        = 5
-        failure_count_threshold = 1
-        success_count_threshold = 1
-      }
-    }
-
-    dynamic "container" {
-      for_each = local.robot_modes
-      content {
-        name    = container.key
-        image   = local.robot_image
-        cpu     = 0.5
-        memory  = "1.0Gi"
-        command = ["uv", "run", "--no-dev", "python", "run_robot.py", container.key]
-
-        dynamic "env" {
-          for_each = merge(local.robot_env, container.value)
-          content {
-            name  = env.key
-            value = env.value
-          }
-        }
-
-        env {
-          name        = "DB_PASSWORD"
-          secret_name = "db-password"
-        }
-      }
     }
   }
 
-  # Internal-only ingress so the cron job pods (separate pods) can reach the
-  # postgres sidecar at the app's FQDN; the robot containers use localhost.
-  ingress {
-    external_enabled = false
-    transport        = "tcp"
-    target_port      = 5432
-    exposed_port     = 5432
-
-    traffic_weight {
-      latest_revision = true
-      percentage      = 100
-    }
+  # The deploy workflow, not Terraform, owns which image tag is live.
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
   }
+
+  # The robots create the schema on start-up, so the database must exist first.
+  depends_on = [
+    azurerm_role_assignment.app_acr_pull,
+    azurerm_postgresql_flexible_server_firewall_rule.azure_services,
+  ]
 }
 
-# --- Monitoring SQL jobs (the compose `sql-cron` service as native cron jobs) ---
-
-locals {
-  db_fqdn   = "${azurerm_container_app.this.name}.${azurerm_container_app_environment.this.default_domain}"
-  psql_args = "-q -v ON_ERROR_STOP=1 -h ${local.db_fqdn} -p ${var.db_port} -U ${var.db_user} -d ${var.db_name}"
-
-  # Like compose, psql is installed at container start and the SQL runs over stdin,
-  # so no volume is needed. Errors stop the run (ON_ERROR_STOP) and surface in the
-  # job logs instead of being swallowed by cron as in compose.
-  psql_jobs = {
-    tracking = {
-      cron                       = "* * * * *" # every minute, same as compose
-      replica_timeout_in_seconds = 300
-      script                     = "${path.module}/../scripts/tracking.sql"
-    }
-    compact = {
-      cron                       = "0 10 * * *" # daily at 10:00 UTC, same as compose
-      replica_timeout_in_seconds = 3600
-      script                     = "${path.module}/../scripts/compact.sql"
-    }
-  }
-}
+# --- Monitoring SQL (compose service sql-cron) ---
 
 resource "azurerm_container_app_job" "sql" {
-  for_each                     = local.psql_jobs
-  name                         = "${var.app_name}-${var.environment}-${each.key}"
+  for_each = local.sql_jobs
+
+  name                         = local.sql_job_names[each.key]
   location                     = azurerm_resource_group.this.location
   resource_group_name          = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.this.id
-  replica_timeout_in_seconds   = each.value.replica_timeout_in_seconds
+  workload_profile_name        = "Consumption"
+  replica_timeout_in_seconds   = each.value.timeout_seconds
+  replica_retry_limit          = 0
+  tags                         = local.minimum_resource_tags
 
   secret {
     name  = "db-password"
-    value = var.db_password
+    value = random_password.db.result
   }
 
   template {
     container {
-      name   = each.key
-      image  = "alpine:latest"
+      name = each.key
+      # Ships psql, so nothing is installed per run (compose runs `apk add` once at start).
+      image  = "postgres:${var.db_version}-alpine"
       cpu    = 0.25
       memory = "0.5Gi"
 
-      # psql reads the SQL from stdin; `<<-` strips the heredoc indentation so
-      # the closing `SQL` delimiter lands at column 0 for the shell.
-      command = ["/bin/sh", "-c", <<-EOT
-        apk add --no-cache postgresql-client > /dev/null
-        exec psql ${local.psql_args} <<'SQL'
-        ${file(each.value.script)}
-        SQL
-      EOT
-      ]
+      # The SQL arrives via an env var, so no volume or custom image is needed.
+      command = ["/bin/sh", "-c", "printf '%s\\n' \"$SQL\" | psql -q -v ON_ERROR_STOP=1 -f -"]
 
       env {
-        name  = "PGOPTIONS"
-        value = "-c client_min_messages=warning"
+        name  = "SQL"
+        value = file(each.value.script)
+      }
+
+      env {
+        name  = "PGHOST"
+        value = azurerm_postgresql_flexible_server.this.fqdn
+      }
+
+      env {
+        name  = "PGDATABASE"
+        value = azurerm_postgresql_flexible_server_database.this.name
+      }
+
+      env {
+        name  = "PGUSER"
+        value = var.db_user
       }
 
       env {
         name        = "PGPASSWORD"
         secret_name = "db-password"
+      }
+
+      env {
+        name  = "PGSSLMODE"
+        value = "require"
+      }
+
+      # Keeps the per-minute `CREATE TABLE IF NOT EXISTS` notice out of the logs.
+      env {
+        name  = "PGOPTIONS"
+        value = "-c client_min_messages=warning"
       }
     }
   }
@@ -304,4 +246,7 @@ resource "azurerm_container_app_job" "sql" {
     parallelism              = 1
     replica_completion_count = 1
   }
+
+  # tracking.sql reads tables that the robots create on first start.
+  depends_on = [azurerm_container_app.robot]
 }

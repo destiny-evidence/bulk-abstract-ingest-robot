@@ -1,141 +1,191 @@
-# Variables below this line are for deploying the robot
-# These may not be necessary for your use case
-
-# --- Robot identity ---
-
 variable "app_name" {
-  description = "Name used to create Azure resources and as OTEL service name. The robot's own `robot_name` setting is derived from pyproject.toml, so it does not need to be set here."
-  default     = "abstract-transfer-robot"
+  description = "Name for the shared resources (resource group, identity, environment, database) and the ACR image repository. Container apps are named separately."
+  type        = string
+  default     = "bulk-abstract-ingest-robot"
+}
+
+variable "environment" {
+  description = "The environment this stack is being deployed to. Also passed to the app as ENV, whose enum (app/util/config.py) has no `production`."
+  type        = string
+  validation {
+    condition     = contains(["development", "staging"], var.environment)
+    error_message = "Allowed values for environment are \"development\" or \"staging\"."
+  }
+}
+
+variable "region" {
+  description = "The Azure region resources will be deployed into"
+  type        = string
+  default     = "swedencentral"
+}
+
+variable "budget_code" {
+  description = "Budget code for tagging resource groups. Required tag for resource groups"
+  type        = string
+}
+
+variable "created_by" {
+  description = "Creator of this infrastructure"
+  type        = string
+}
+
+variable "owner" {
+  description = "Owner email for this infrastructure"
+  type        = string
+}
+
+variable "project" {
+  description = "Project name for tagging"
+  type        = string
+  default     = "DESTINY"
+}
+
+# Robots
+variable "robots" {
+  description = "One container app per entry. The key is the run_robot.py task the container runs."
+  type = map(object({
+    memory    = optional(string, "1Gi")
+    replicas  = optional(number, 1)
+    extra_env = optional(map(string), {})
+  }))
+  default = {
+    match   = {}
+    enhance = {}
+    queue   = {}
+  }
+  validation {
+    condition     = toset(keys(var.robots)) == toset(["match", "enhance", "queue"])
+    error_message = "var.robots must have exactly the keys \"match\", \"enhance\" and \"queue\"."
+  }
+  validation {
+    # File locks under TRANSFER_LOCKS_PATH are local to one replica.
+    condition     = var.robots["queue"].replicas == 1
+    error_message = "The queue robot must run exactly one replica."
+  }
+}
+
+variable "extra_env" {
+  description = "Environment variables applied to every robot, e.g. MATCH_INTERVAL_SECONDS or LOGLEVEL (see .config/.env.example)."
+  type        = map(string)
+  default     = {}
+}
+
+# DESTINY repository
+variable "destiny_repository_url" {
+  description = "DESTINY repository API endpoint (env: BASE_URL)"
   type        = string
 }
 
 variable "robot_id" {
-  description = "The id the robot will send to destiny repository to identify itself (env: ROBOT_ID)."
+  description = "Robot client ID issued at robot registration (env: ROBOT_ID)"
   type        = string
 }
 
 variable "robot_secret" {
-  description = "The secret the robot will use in HMAC auth with destiny repository (env: ROBOT_SECRET)."
+  description = "HMAC secret for signing robot API calls (env: ROBOT_SECRET)"
   type        = string
   sensitive   = true
 }
 
-variable "destiny_repository_url" {
-  description = "DESTinY repository API endpoint the robot talks to (env: BASE_URL)."
-  type        = string
-}
-
-# --- Keycloak (SSO), used for reference lookups and enhancement requests ---
-
+# Keycloak
 variable "keycloak_id" {
-  description = "Keycloak client id (env: KEYCLOAK_ID)."
+  description = "Keycloak client ID (env: KEYCLOAK_ID)"
   type        = string
 }
 
 variable "keycloak_secret" {
-  description = "Keycloak client secret (env: KEYCLOAK_SECRET)."
+  description = "Keycloak client secret (env: KEYCLOAK_SECRET)"
   type        = string
   sensitive   = true
 }
 
 variable "keycloak_url" {
-  description = "Keycloak authentication url (env: KEYCLOAK_URL)."
+  description = "Keycloak URL (env: KEYCLOAK_URL)"
   type        = string
   default     = "https://auth.evidence-repository.org/"
 }
 
 variable "keycloak_realm" {
-  description = "Keycloak realm (env: KEYCLOAK_REALM)."
+  description = "Keycloak realm (env: KEYCLOAK_REALM)"
   type        = string
   default     = "destiny"
 }
 
-# --- References database (metadata cache) ---
-# The database runs as a sidecar container in the container app (see main.tf),
-# so the robot always connects to localhost and only credentials/names are needed.
-
-variable "db_port" {
-  description = "Port of the references database (env: DB_PORT)."
-  type        = number
-  default     = 5432
-}
-
+# Database
 variable "db_name" {
-  description = "References database name (env: DB_NAME). Defaults to the same value as compose.yaml."
+  description = "Metadata cache database name (env: DB_NAME). Same default as compose.yaml."
   type        = string
   default     = "meta_cache"
 }
 
 variable "db_user" {
-  description = "References database user (env: DB_USER)."
+  description = "Database administrator login (env: DB_USER)"
   type        = string
   default     = "pguser"
 }
 
-variable "db_password" {
-  description = "References database password (env: DB_PASSWORD)."
+variable "db_version" {
+  description = "PostgreSQL major version; also selects the psql image of the SQL jobs"
   type        = string
-  sensitive   = true
+  default     = "18"
 }
 
-# --- Container image registry ---
+variable "db_sku_name" {
+  description = "Flexible Server SKU"
+  type        = string
+  default     = "B_Standard_B1ms"
+}
 
-variable "container_registry_name" {
-  description = "Name of the container registry where robot images are pushed."
+variable "db_storage_mb" {
+  description = "Flexible Server storage in MB"
+  type        = number
+  default     = 32768
+}
+
+variable "db_allowed_ip_ranges" {
+  description = "Additional firewall rules for the database (operators, Academic API Importer), keyed by rule name"
+  type = map(object({
+    start = string
+    end   = string
+  }))
+  default = {}
+}
+
+# Container Registry (shared)
+variable "shared_container_registry_name" {
+  description = "The name of the shared container registry"
   type        = string
 }
 
-variable "container_registry_resource_group_name" {
-  description = "Name of the container registry resource group."
+variable "shared_resource_group_name" {
+  description = "The resource group containing the shared container registry"
   type        = string
 }
 
-variable "image_repository" {
-  description = "Repository name inside the container registry that holds the robot image."
+# GitHub Actions
+variable "github_repo" {
+  description = "GitHub repository for Actions OIDC"
   type        = string
-  default     = "abstract-transfer-robot"
+  default     = "destiny-evidence/bulk-abstract-ingest-robot"
 }
 
-variable "image_tag" {
-  description = "Tag of the robot image to deploy."
+variable "github_owner_id" {
+  description = "Immutable numeric ID of the GitHub organisation."
   type        = string
-  default     = "latest"
 }
-
-variable "environment" {
-  description = "Environment for the robot, should be either development or staging (env: ENV)."
-  type        = string
-  default     = "staging"
-}
-
-# --- Observability ---
-
-variable "honeycomb_endpoint" {
-  description = "The Honeycomb API endpoint."
-  type        = string
-  default     = "https://api.honeycomb.io:443"
-}
-
-variable "honeycomb_api_key" {
-  description = "The Honeycomb API key."
-  type        = string
-  sensitive   = true
-}
-
-# --- GitHub app auth (used by the github provider) ---
 
 variable "github_app_id" {
-  description = "The ID of the GitHub app used to authenticate the github provider."
+  description = "GitHub App ID for configuring repository environments"
   type        = string
 }
 
 variable "github_app_installation_id" {
-  description = "The installation ID of the GitHub app used to authenticate the github provider."
+  description = "GitHub App installation ID"
   type        = string
 }
 
 variable "github_app_pem" {
-  description = "The PEM file of the GitHub app used to authenticate the github provider."
+  description = "GitHub App private key PEM file contents"
   type        = string
   sensitive   = true
 }

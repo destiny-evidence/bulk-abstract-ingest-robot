@@ -1,8 +1,9 @@
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.9"
 
   cloud {
     organization = "destiny-evidence"
+
     workspaces {
       project = "DESTINY"
       tags    = ["bulk-abstract-ingest-robot"]
@@ -12,16 +13,22 @@ terraform {
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "4.28.0"
+      version = "~> 5.1"
     }
+
     azuread = {
       source  = "hashicorp/azuread"
-      version = "3.3.0"
+      version = "~> 3.8"
     }
 
     github = {
       source  = "integrations/github"
-      version = "6.6.0"
+      version = "~> 6.13"
+    }
+
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
     }
   }
 }
@@ -34,7 +41,7 @@ provider "azuread" {
 }
 
 provider "github" {
-  owner = "destiny-evidence"
+  owner = split("/", var.github_repo)[0]
   app_auth {
     id              = var.github_app_id
     installation_id = var.github_app_installation_id
