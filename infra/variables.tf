@@ -118,10 +118,26 @@ variable "db_name" {
   default     = "meta_cache"
 }
 
-variable "db_user" {
-  description = "Database administrator login (env: DB_USER)"
+variable "db_admin_login" {
+  description = "Admin login for the PostgreSQL database (env: DB_USER)"
   type        = string
   default     = "pguser"
+}
+
+variable "db_admin_password" {
+  description = "Admin password for the PostgreSQL database (env: DB_PASSWORD)"
+  type        = string
+  sensitive   = true
+}
+
+variable "db_crud_group_id" {
+  description = "ID of the Entra ID group to assign database CRUD access; the robots' identity is added to it"
+  type        = string
+}
+
+variable "db_admin_group_id" {
+  description = "ID of the Entra ID group to assign database admin access"
+  type        = string
 }
 
 variable "db_version" {
@@ -142,13 +158,10 @@ variable "db_storage_mb" {
   default     = 32768
 }
 
-variable "db_allowed_ip_ranges" {
-  description = "Additional firewall rules for the database (operators, Academic API Importer), keyed by rule name"
-  type = map(object({
-    start = string
-    end   = string
-  }))
-  default = {}
+variable "db_storage_tier" {
+  description = "Flexible Server storage performance tier"
+  type        = string
+  default     = "P4"
 }
 
 # Container Registry (shared)

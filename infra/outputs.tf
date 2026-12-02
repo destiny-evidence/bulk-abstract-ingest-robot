@@ -7,13 +7,7 @@ output "container_app_names" {
   value = { for k, a in azurerm_container_app.robot : k => a.name }
 }
 
-output "db_host" {
-  description = "FQDN of the metadata cache database, e.g. for inserting search_ingest rows"
+output "postgresql_server_fqdn" {
+  description = "FQDN of the PostgreSQL Flexible Server (resolves only inside the VNet)"
   value       = azurerm_postgresql_flexible_server.this.fqdn
-}
-
-output "db_password" {
-  description = "Password of the metadata cache database user (terraform output -raw db_password)"
-  value       = random_password.db.result
-  sensitive   = true
 }

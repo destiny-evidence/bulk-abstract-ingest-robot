@@ -1,6 +1,6 @@
 # Azure Container Apps equivalent of compose.yaml:
 #
-#   postgres                  -> azurerm_postgresql_flexible_server (postgres.tf)
+#   postgres                  -> private azurerm_postgresql_flexible_server (postgres.tf, network.tf)
 #   match / enhance / queue   -> one container app each (azurerm_container_app.robot)
 #   sql-cron                  -> one scheduled container app job per script (azurerm_container_app_job.sql)
 #   locks-init + bind mount   -> dropped; the queue runner creates TRANSFER_LOCKS_PATH itself,
@@ -50,7 +50,9 @@ resource "azurerm_container_app_environment" "this" {
   resource_group_name        = azurerm_resource_group.this.name
   logs_destination           = "log-analytics"
   log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
-  tags                       = local.minimum_resource_tags
+  # Puts the robots and SQL jobs in the VNet, where the database's private DNS name resolves.
+  infrastructure_subnet_id = azurerm_subnet.apps.id
+  tags                     = local.minimum_resource_tags
 
   workload_profile {
     name                  = "Consumption"
@@ -72,7 +74,7 @@ locals {
     DB_HOST        = azurerm_postgresql_flexible_server.this.fqdn
     DB_PORT        = "5432"
     DB_NAME        = azurerm_postgresql_flexible_server_database.this.name
-    DB_USER        = var.db_user
+    DB_USER        = var.db_admin_login
   }
 
   robot_env = {
@@ -112,7 +114,7 @@ resource "azurerm_container_app" "robot" {
 
   secret {
     name  = "db-password"
-    value = random_password.db.result
+    value = var.db_admin_password
   }
 
   template {
@@ -169,7 +171,7 @@ resource "azurerm_container_app" "robot" {
   # The robots create the schema on start-up, so the database must exist first.
   depends_on = [
     azurerm_role_assignment.app_acr_pull,
-    azurerm_postgresql_flexible_server_firewall_rule.azure_services,
+    azurerm_postgresql_flexible_server_database.this,
   ]
 }
 
@@ -189,7 +191,7 @@ resource "azurerm_container_app_job" "sql" {
 
   secret {
     name  = "db-password"
-    value = random_password.db.result
+    value = var.db_admin_password
   }
 
   template {
@@ -220,7 +222,7 @@ resource "azurerm_container_app_job" "sql" {
 
       env {
         name  = "PGUSER"
-        value = var.db_user
+        value = var.db_admin_login
       }
 
       env {
