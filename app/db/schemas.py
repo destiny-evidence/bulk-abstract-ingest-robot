@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from uuid import UUID, uuid6
 
 from pydantic import StringConstraints
-from sqlalchemy import Column, DateTime, ForeignKeyConstraint, text
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKeyConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 from sqlmodel.main import SQLModelConfig  # type: ignore[attr-defined]
@@ -204,6 +204,7 @@ class SearchIngest(SQLModel, table=True):
     checkpoint_bytes: int | None = Field(
         default=None,
         nullable=True,
+        sa_type=BigInteger,
         description="Offset in bytes from the latest commit to the queue (restart from here on failure)",
     )
     checkpoint_rows: int | None = Field(
