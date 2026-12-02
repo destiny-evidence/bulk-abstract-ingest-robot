@@ -60,3 +60,38 @@ docker run --rm -v "$PWD/infra:/workspace" -w /workspace ghcr.io/terraform-linte
 # Run Trivy Security Scan
 docker run --rm -v "$PWD/infra:/workspace" -w /workspace aquasec/trivy:latest config .
 ```
+
+
+# Deploying in VM
+Current terraform setup is not working. Given this is a temporary project, it's easier to use the docker compose setup in a VM.
+
+```sh
+# Create resource group
+az group create --name rg-abstract-transfer-vm --location westeurope
+
+# Provision a VM
+az vm create \
+  --resource-group rg-abstract-transfer-vm \
+  --name vm-abstract-transfer-run \
+  --image Ubuntu2404 \
+  --size Standard_B2als_v2 \
+  --admin-username azureuser \
+  --generate-ssh-keys \
+  --os-disk-size-gb 64 \
+  --storage-sku Standard_LRS \
+  --custom-data cloud-init.yaml \
+  --public-ip-sku Standard
+  
+# Open ports
+#az vm open-port --resource-group rg-abstract-transfer-vm --name vm-abstract-transfer-run --port 80 --priority 1010
+
+# Get VM ready
+IP=$(az vm show -d -g rg-abstract-transfer-vm -n vm-abstract-transfer-run --query publicIps -o tsv)
+ssh azureuser@$IP "git clone https://github.com/destiny-evidence/bulk-abstract-ingest-robot.git"
+scp -r .config/ azureuser@$IP:~/bulk-abstract-ingest-robot
+ssh azureuser@$IP
+% cd bulk-abstract-ingest-robot
+% vim .config/.env.secret
+% docker compose --env-file .config/.env.secret up --build
+% exit
+```

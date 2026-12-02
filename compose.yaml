@@ -1,5 +1,18 @@
 services:
+  pgdata-init:
+    image: alpine:latest
+    command: >
+      sh -c '
+      mkdir -p /var/lib/postgresql &&
+      chown -R ${UID:-1000}:${GID:-1000} /var/lib/postgresql
+      '
+    volumes:
+      - ${DOCKER_PG_PATH:-postgres_data}:/var/lib/postgresql
+    restart: "no"
   postgres:
+    depends_on:
+      pgdata-init:
+        condition: service_completed_successfully
     user: "${UID:-1000}:${GID:-1000}"
     image: postgres:18-alpine
     env_file:
