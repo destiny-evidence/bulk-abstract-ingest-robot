@@ -93,5 +93,11 @@ ssh azureuser@$IP
 % cd bulk-abstract-ingest-robot
 % vim .config/.env.secret
 % docker compose --env-file .config/.env.secret up --build
+# if there's a postgres-permission error, briefly start this:
+% docker compose --env-file .config/.env.secret up postgres
+# Connect to db (depending on your .env settings)
+% psql -h 0.0.0.0 -U pguser -d references -p 5435
+# add a transfer link
+> insert into search_ingest (ingest_id, azure_link, is_queueing, is_queued, checkpoint_bytes, checkpoint_rows) values (gen_random_uuid(), 'https://academicapis.blob.core.windows.net/query-results/11/responses.jsonl?st=2026-12-02T19%3A22%3A59Z&se=2026-12-16T19%3A27%3A59Z&sp=rl&sv=2026-10-06&sr=c&sig=TCV???f8%3D', false, false, 0, 0);
 % exit
 ```
