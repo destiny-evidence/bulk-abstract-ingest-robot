@@ -49,10 +49,11 @@ uv run zensical serve --config-file docs/zensical.toml --dev-addr localhost:8050
 ```
 
 Run terraform config check locally:
+
 ```sh
 # Run terraform checks
 docker run --rm -v "$PWD/infra:/workspace" -w /workspace hashicorp/terraform:latest sh -c "terraform init -backend=false && terraform fmt -check -diff && terraform validate"
-  
+
 # Run TFLint
 docker run --rm -v "$PWD/infra:/workspace" -w /workspace ghcr.io/terraform-linters/tflint:latest
 
