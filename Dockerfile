@@ -22,14 +22,15 @@ RUN --mount=type=cache,target=/tmp/uv_cache \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --locked --no-install-project --no-dev
 
-# Copy application source code
-COPY pyproject.toml uv.lock run_robot.py ./
-COPY app/ app/
-COPY .config/ .config/
-
-# Sync project code
+# Copy dependency files and install them
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/tmp/uv_cache \
     uv sync --locked --no-dev
+
+# Copy project files
+COPY run_robot.py ./
+COPY app/ app/
+COPY .config/ .config/
 
 # Ensure non-root user (1000:1000) owns the application and virtual environment
 RUN chown -R 1000:1000 /app
