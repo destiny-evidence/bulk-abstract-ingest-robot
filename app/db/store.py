@@ -131,7 +131,6 @@ class AbstractStore:
         cache_entries: Sequence[ParsedRecord],
         matched_references: Sequence[tuple[ParsedRecord, ODSRecord]],
         filtered_references: Sequence[tuple[ParsedRecord, ODSRecord]],
-        requested_references: Sequence[tuple[ParsedRecord, ODSRecord]],
     ) -> None:
         """
         Write all provenance information to the database in a single transaction.
@@ -146,24 +145,19 @@ class AbstractStore:
                 marks that a reference was found for that record, and it carries the per-reference flags below.
             - m2m_record_ods.abstract_enhancement_required: Marks matches that require an abstract enhancement
                 to be submitted.
-            - m2m_record_ods.enhancement_requested: Marks matches for which enhancement requests were successfully
-                sent to the DESTINy repository.
 
         :param cache_entries: All cache items considered as part of this batch.
         :param matched_references: Cache items and the repository references they matched;
                 one cache item can feature several times, and so can one reference.
         :param filtered_references: Cache item/reference pairs that passed the enhancement criteria.
-        :param requested_references: Cache item/reference pairs for which enhancement requests
-                were sent to the DESTINY repository.
 
         """
         evaluated_ids = sorted({entry.record_id for entry in cache_entries if entry.record_id is not None})
         matched_pairs = sorted(_matched_pairs(matched_references))
         required_pairs = sorted(_matched_pairs(filtered_references))
-        requested_pairs = sorted(_matched_pairs(requested_references))
 
         all_touched_ids = sorted(
-            set(evaluated_ids) | {record_id for pairs in (matched_pairs, required_pairs, requested_pairs) for record_id, _ in pairs},
+            set(evaluated_ids) | {record_id for pairs in (matched_pairs, required_pairs) for record_id, _ in pairs},
         )
 
         async with self.db.session() as session:
@@ -203,10 +197,15 @@ class AbstractStore:
                     ],
                 )
 
-            if requested_pairs:
-                await session.exec(
-                    update(RecordMatch),
-                    params=[{"record_id": record_id, "destiny_id": destiny_id, "enhancement_requested": True} for record_id, destiny_id in requested_pairs],
-                )
+            await session.commit()
 
+    async def mark_requested(self, requested_references: Sequence[tuple[ParsedRecord, ODSRecord]]) -> None:
+        """Mark the (record, DESTinY reference) pairs an enhancement request was successfully sent for."""
+        requested = [
+            {"record_id": record_id, "destiny_id": destiny_id, "enhancement_requested": True}
+            for record_id, destiny_id in sorted(_matched_pairs(requested_references))
+        ]
+        async with self.db.session() as session:
+            if requested:
+                await session.exec(update(RecordMatch), params=requested)
             await session.commit()

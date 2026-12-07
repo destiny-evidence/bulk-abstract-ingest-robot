@@ -57,13 +57,13 @@ def run_match_stage(
         def as_cache_pairs(pairs: Sequence[tuple[Record, UUID]]) -> list[tuple[ParsedRecordExtra, ODSRecord]]:
             return [(entries[row.record_id], ods_reference(destiny_id=destiny_id)) for row, destiny_id in pairs]
 
-        results = {
-            "matched_references": as_cache_pairs(matched),
-            "filtered_references": as_cache_pairs(filtered),
-            "requested_references": as_cache_pairs(requested),
-        }
         for _ in range(2 if twice else 1):
-            await store.persist_match_results(cache_entries=list(entries.values()), **results)
+            await store.persist_match_results(
+                cache_entries=list(entries.values()),
+                matched_references=as_cache_pairs(matched),
+                filtered_references=as_cache_pairs(filtered),
+            )
+            await store.mark_requested(as_cache_pairs(requested))
 
         if submitted:
             await store.log_submission([entries[row.record_id].model_copy(update={"destiny_id": destiny_id}) for row, destiny_id in submitted])
@@ -284,7 +284,6 @@ class TestReadingMatchesBack:
                 cache_entries=list(entries.values()),
                 matched_references=[(entries[row.record_id], ods_reference(destiny_id=destiny_id)) for row, destiny_id in matched],
                 filtered_references=[],
-                requested_references=[],
             )
             return await store.get_parsed_extra_entries(destiny_ids=destiny_ids, ensure_overlap=ensure_overlap)
 
