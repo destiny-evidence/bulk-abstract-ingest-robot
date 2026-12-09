@@ -61,8 +61,8 @@ docker run --rm -v "$PWD/infra:/workspace" -w /workspace ghcr.io/terraform-linte
 docker run --rm -v "$PWD/infra:/workspace" -w /workspace aquasec/trivy:latest config .
 ```
 
+## Deploying in VM
 
-# Deploying in VM
 Current terraform setup is not working. Given this is a temporary project, it's easier to use the docker compose setup in a VM.
 
 ```sh
@@ -81,7 +81,7 @@ az vm create \
   --storage-sku Standard_LRS \
   --custom-data cloud-init.yaml \
   --public-ip-sku Standard
-  
+
 # Open ports
 #az vm open-port --resource-group rg-abstract-transfer-vm --name vm-abstract-transfer-run --port 80 --priority 1010
 

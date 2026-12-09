@@ -93,26 +93,25 @@ class MatchRunner(Runner):
             if self.should_enhance(cache_entry=cache_entry, reference=reference)
         ]
 
+        await self.store.persist_match_results(
+            cache_entries=cache_entries,
+            matched_references=matched_destiny_references,
+            filtered_references=filtered_references,
+        )
+
         # Request to enhance references (several cache entries can point at the same reference, so ask about each one only once)
         requested_references = [(cache_entry, reference) for cache_entry, reference in filtered_references if reference.destiny_id is not None]
         if destiny_ids := list(dict.fromkeys(reference.destiny_id for _cache_entry, reference in requested_references if reference.destiny_id is not None)):
             try:
                 # The repository client is synchronous: keep its HTTP call off the event loop
                 await asyncio.to_thread(self.repository.request_to_enhance, destiny_ids=destiny_ids)
-            except Exception as e:  # noqa: BLE001 - the match results below must be persisted even if the request did not go out
+            except Exception as e:  # noqa: BLE001 - the match results are already persisted, losing the request must not lose the batch
                 # The pairs keep their `abstract_enhancement_required` flag without `enhancement_requested`, marking them for a re-request later
                 self.loop_logger.warning(
-                    f"Enhancement request for {len(destiny_ids):,} reference(s) failed ({e}); "
-                    f"persisting the batch without it, the references stay required-but-unrequested."
+                    f"Enhancement request for {len(destiny_ids):,} reference(s) failed ({e}); the references stay required-but-unrequested."
                 )
-                requested_references = []
-
-        await self.store.persist_match_results(
-            cache_entries=cache_entries,
-            matched_references=matched_destiny_references,
-            filtered_references=filtered_references,
-            requested_references=requested_references,
-        )
+            else:
+                await self.store.mark_requested(requested_references=requested_references)
 
         self.total_entries_processed += len(cache_entries)
         self.loop_logger.info(

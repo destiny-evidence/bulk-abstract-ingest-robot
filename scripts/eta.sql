@@ -1,7 +1,7 @@
 -- ETA for matching and enhancing, from current rates and the enhancement yield so far.
 -- Rates come from the last :window minutes of tracking.sql snapshots (default 30): psql -v window=60 -f eta.sql
 
--- To run: 
+-- To run:
 -- docker compose --env-file .config/.env.secret exec -T postgres psql -U pguser -d references -v window=30 < scripts/eta.sql
 \if :{?window}
 \else

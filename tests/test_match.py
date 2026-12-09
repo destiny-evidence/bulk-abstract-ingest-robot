@@ -257,9 +257,23 @@ class TestLoopTask:
             cache_entries=[matched, stale, unmatched],
             matched_references=[(matched, matched_ref), (stale, stale_ref)],
             filtered_references=[(matched, matched_ref)],
-            requested_references=[(matched, matched_ref)],
         )
+        match_runner.store.mark_requested.assert_awaited_once_with(requested_references=[(matched, matched_ref)])
         assert match_runner.total_entries_processed == 3
+
+    def test_match_results_are_persisted_before_the_enhancement_request_goes_out(self, match_runner):
+        """The repository can hand the references to the enhance runner within seconds, and it can only find them in rows that are already committed."""
+        entry, reference = cache_entry(), ods_reference()
+        match_runner.store.get_next_request_batch.return_value = [entry]
+        match_runner.repository.query_repository.return_value = [(entry, reference)]
+        order = []
+        match_runner.store.persist_match_results.side_effect = lambda **_: order.append("persist")
+        match_runner.repository.request_to_enhance.side_effect = lambda **_: order.append("request")
+        match_runner.store.mark_requested.side_effect = lambda **_: order.append("mark_requested")
+
+        asyncio.run(match_runner._loop_task())
+
+        assert order == ["persist", "request", "mark_requested"]
 
     def test_one_cache_entry_matched_to_several_references_requests_each_eligible_one(self, match_runner):
         """The repository may answer one query with several (not yet merged) references, and they are judged one by one."""
@@ -274,7 +288,7 @@ class TestLoopTask:
         persisted = match_runner.store.persist_match_results.await_args.kwargs
         assert persisted["matched_references"] == [(entry, eligible_ref), (entry, duplicate_ref), (other_entry, eligible_ref)]
         assert persisted["filtered_references"] == [(entry, eligible_ref), (other_entry, eligible_ref)]
-        assert persisted["requested_references"] == [(entry, eligible_ref), (other_entry, eligible_ref)]
+        match_runner.store.mark_requested.assert_awaited_once_with(requested_references=[(entry, eligible_ref), (other_entry, eligible_ref)])
 
     def test_a_reference_without_destiny_id_is_persisted_but_never_asked_about(self, match_runner):
         """The enhancement rules already rule out a reference we cannot name: the match is recorded, no request goes out."""
@@ -289,7 +303,7 @@ class TestLoopTask:
         persisted = match_runner.store.persist_match_results.await_args.kwargs
         assert persisted["matched_references"] == [(entry, reference)]  # the match itself is still worth remembering
         assert persisted["filtered_references"] == []
-        assert persisted["requested_references"] == []
+        match_runner.store.mark_requested.assert_not_awaited()
 
     def test_persists_without_requesting_when_nothing_is_eligible(self, match_runner):
         entry = cache_entry()
@@ -300,6 +314,7 @@ class TestLoopTask:
 
         match_runner.repository.request_to_enhance.assert_not_called()
         match_runner.store.persist_match_results.assert_awaited_once()
+        match_runner.store.mark_requested.assert_not_awaited()
 
     def test_failed_enhancement_request_keeps_the_match_results(self, match_runner):
         """
@@ -318,8 +333,8 @@ class TestLoopTask:
             cache_entries=[entry],
             matched_references=[(entry, reference)],
             filtered_references=[(entry, reference)],
-            requested_references=[],  # the request did not go out, so the pair is not remembered as requested
         )
+        match_runner.store.mark_requested.assert_not_awaited()  # the request did not go out, so the pair is not remembered as requested
 
     def test_enhancement_check_mode_changes_what_is_requested(self, match_runner, settings):
         """The same batch yields a request in comparison mode and none in presence-only mode (the default)."""
